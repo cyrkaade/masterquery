@@ -11,6 +11,7 @@ from backend.nlp_engine import nlp_engine
 from backend.query_translator import query_translator
 from backend.formatter import formatter
 from backend.logger import interaction_logger
+from backend.output_detector import output_detector
 
 app = FastAPI(title="Mastercard Query Chatbot API", version="1.0.0")
 
@@ -35,7 +36,7 @@ except Exception as e:
 # Request/Response models
 class QueryRequest(BaseModel):
     query: str
-    format_type: Optional[str] = "table"  # text, table, chart
+    format_type: Optional[str] = "auto"  # auto, text, table, chart
     max_rows: Optional[int] = 1000
 
 class QueryResponse(BaseModel):
@@ -151,11 +152,30 @@ async def process_query(request: QueryRequest):
                 sql_query = refined_result.get("sql_query")
                 query_result = db_connector.execute_query(sql_query, limit=request.max_rows)
         
-        # Step 6: Format response
+        # Step 6: Auto-detect output format if needed
+        format_type = request.format_type
+        chart_type = None
+
+        if query_result.get("success") and (format_type == "auto" or format_type is None):
+            # Analyze data structure
+            data_preview = output_detector.analyze_data_structure(query_result.get("data", []))
+
+            # Detect best format
+            detection_result = output_detector.detect_format(
+                query=user_query,
+                intent_data=intent_data,
+                data_preview=data_preview
+            )
+
+            format_type = detection_result.get("format", "table")
+            chart_type = detection_result.get("chart_type")
+
+        # Step 7: Format response
         if query_result.get("success"):
             formatted_response = formatter.format_response(
                 query_result,
-                format_type=request.format_type
+                format_type=format_type,
+                chart_type=chart_type
             )
         else:
             formatted_response = formatter.format_error(
@@ -164,8 +184,8 @@ async def process_query(request: QueryRequest):
             )
         
         execution_time = time.time() - start_time
-        
-        # Step 7: Log interaction
+
+        # Step 8: Log interaction
         interaction_logger.log_interaction(
             user_query=user_query,
             sql_query=sql_query,

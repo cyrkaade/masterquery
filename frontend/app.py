@@ -42,7 +42,7 @@ def get_schema_info() -> Dict[str, Any]:
     except:
         return {}
 
-def process_query(query: str, format_type: str = "table") -> Dict[str, Any]:
+def process_query(query: str, format_type: str = "auto") -> Dict[str, Any]:
     """Send query to API and get response."""
     try:
         payload = {
@@ -99,39 +99,69 @@ def display_response(response_data: Dict[str, Any]):
     elif response_type == "chart":
         st.success("✅ Query executed successfully")
         df = pd.DataFrame(response.get("data", []))
-        
+
         if df.empty:
             st.info("No data available for visualization")
             return
-        
+
         chart_type = response.get("chart_type", "bar")
         numeric_cols = response.get("numeric_columns", [])
         categorical_cols = response.get("categorical_columns", [])
-        
+        date_cols = response.get("date_columns", [])
+
         col1, col2 = st.columns([3, 1])
-        
+
         with col1:
-            if chart_type == "bar" and len(numeric_cols) >= 1 and len(categorical_cols) >= 1:
-                x_col = response.get("suggested_x", categorical_cols[0])
-                y_col = response.get("suggested_y", numeric_cols[0])
-                fig = px.bar(df, x=x_col, y=y_col, title=f"{y_col} by {x_col}")
-                st.plotly_chart(fig, use_container_width=True)
-            
-            elif chart_type == "scatter" and len(numeric_cols) >= 2:
-                x_col = response.get("suggested_x", numeric_cols[0])
-                y_col = response.get("suggested_y", numeric_cols[1])
-                fig = px.scatter(df, x=x_col, y=y_col, title=f"{y_col} vs {x_col}")
-                st.plotly_chart(fig, use_container_width=True)
-            
-            elif chart_type == "histogram" and len(numeric_cols) >= 1:
-                col = response.get("suggested_column", numeric_cols[0])
-                fig = px.histogram(df, x=col, title=f"Distribution of {col}")
-                st.plotly_chart(fig, use_container_width=True)
-            
-            else:
+            try:
+                # Line chart - for time series data
+                if chart_type == "line":
+                    x_col = response.get("suggested_x", date_cols[0] if date_cols else df.columns[0])
+                    y_col = response.get("suggested_y", numeric_cols[0] if numeric_cols else df.columns[1])
+                    fig = px.line(df, x=x_col, y=y_col, title=f"{y_col} over {x_col}", markers=True)
+                    st.plotly_chart(fig, use_container_width=True)
+
+                # Bar chart - for categorical comparisons
+                elif chart_type == "bar":
+                    x_col = response.get("suggested_x", categorical_cols[0] if categorical_cols else df.columns[0])
+                    y_col = response.get("suggested_y", numeric_cols[0] if numeric_cols else df.columns[1])
+                    fig = px.bar(df, x=x_col, y=y_col, title=f"{y_col} by {x_col}")
+                    st.plotly_chart(fig, use_container_width=True)
+
+                # Pie chart - for proportions
+                elif chart_type == "pie":
+                    names_col = response.get("suggested_names", categorical_cols[0] if categorical_cols else df.columns[0])
+                    values_col = response.get("suggested_values", numeric_cols[0] if numeric_cols else df.columns[1])
+                    fig = px.pie(df, names=names_col, values=values_col, title=f"{values_col} by {names_col}")
+                    st.plotly_chart(fig, use_container_width=True)
+
+                # Scatter plot - for correlations
+                elif chart_type == "scatter":
+                    x_col = response.get("suggested_x", numeric_cols[0] if len(numeric_cols) >= 1 else df.columns[0])
+                    y_col = response.get("suggested_y", numeric_cols[1] if len(numeric_cols) >= 2 else df.columns[1])
+                    fig = px.scatter(df, x=x_col, y=y_col, title=f"{y_col} vs {x_col}")
+                    st.plotly_chart(fig, use_container_width=True)
+
+                # Area chart - for cumulative trends
+                elif chart_type == "area":
+                    x_col = response.get("suggested_x", date_cols[0] if date_cols else df.columns[0])
+                    y_col = response.get("suggested_y", numeric_cols[0] if numeric_cols else df.columns[1])
+                    fig = px.area(df, x=x_col, y=y_col, title=f"{y_col} over {x_col}")
+                    st.plotly_chart(fig, use_container_width=True)
+
+                # Histogram - for distribution
+                elif chart_type == "histogram":
+                    col = response.get("suggested_column", numeric_cols[0] if numeric_cols else df.columns[0])
+                    fig = px.histogram(df, x=col, title=f"Distribution of {col}")
+                    st.plotly_chart(fig, use_container_width=True)
+
                 # Fallback to table
+                else:
+                    st.dataframe(df, use_container_width=True)
+
+            except Exception as e:
+                st.warning(f"Could not create chart: {str(e)}")
                 st.dataframe(df, use_container_width=True)
-        
+
         with col2:
             st.dataframe(df.head(10), use_container_width=True)
             st.caption(f"📊 {response.get('row_count', 0)} total rows")
@@ -180,9 +210,11 @@ with st.sidebar:
         "Show me all transactions",
         "Count the number of transactions",
         "What is the total transaction amount?",
-        "Show transactions from last month",
-        "List transactions by merchant category",
-        "What is the average transaction amount?",
+        "Visualize transactions over time",
+        "Compare transaction amounts by category",
+        "Plot the distribution of transaction amounts",
+        "Show top 10 merchants by sales",
+        "Graph transaction trends by month",
     ]
     
     for example in examples:
@@ -226,7 +258,7 @@ if user_query:
     with st.chat_message("assistant"):
         with st.spinner("Processing your query..."):
             start_time = time.time()
-            result = process_query(user_query, format_type="table")
+            result = process_query(user_query, format_type="auto")
             execution_time = result.get("execution_time_ms", 0)
         
         if result.get("success"):
