@@ -88,12 +88,14 @@ class ResponseFormatter:
     @staticmethod
     def _format_as_table(df: pd.DataFrame, row_count: int) -> Dict[str, Any]:
         """Format results as table (DataFrame)."""
+        # Convert DataFrame to dict of records for JSON serialization
+        data = df.to_dict("records")
         return {
             "type": "table",
-            "content": df,
+            "content": data,  # Use data instead of DataFrame
             "row_count": row_count,
             "columns": list(df.columns),
-            "data": df.to_dict("records")
+            "data": data
         }
     
     @staticmethod
@@ -103,10 +105,13 @@ class ResponseFormatter:
         numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
         categorical_cols = df.select_dtypes(exclude=['number']).columns.tolist()
         
+        # Convert DataFrame to dict of records for JSON serialization
+        data = df.to_dict("records")
+        
         chart_info = {
             "type": "chart",
             "chart_type": "bar",  # Default
-            "data": df.to_dict("records"),
+            "data": data,
             "row_count": row_count,
             "columns": list(df.columns),
             "numeric_columns": numeric_cols,

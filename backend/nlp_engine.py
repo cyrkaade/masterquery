@@ -3,8 +3,7 @@ from typing import Dict, List, Any, Optional
 import os
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
-from langchain.prompts import ChatPromptTemplate
-from langchain.schema import HumanMessage
+from langchain_core.prompts import ChatPromptTemplate
 
 load_dotenv()
 
@@ -61,20 +60,20 @@ class NLPEngine:
 3. Query type: The type of SQL operation needed
 
 Respond in JSON format with:
-{
+{{
     "intent": "description of what user wants",
     "query_type": "SELECT|COUNT|SUM|AVG|MAX|MIN|INSERT|UPDATE|DELETE",
-    "entities": {
+    "entities": {{
         "tables": ["table1", "table2"],
         "columns": ["column1", "column2"],
-        "filters": {"column": "value"},
+        "filters": {{"column": "value"}},
         "aggregations": ["SUM(column)", "COUNT(*)"],
-        "date_range": {"start": "date", "end": "date"},
+        "date_range": {{"start": "date", "end": "date"}},
         "order_by": "column",
         "limit": number
-    },
+    }},
     "confidence": 0.0-1.0
-}"""),
+}}"""),
                 ("human", "{query}")
             ])
             
@@ -85,13 +84,42 @@ Respond in JSON format with:
             import json
             import re
             
-            content = response.content.strip()
-            # Extract JSON from response (handle markdown code blocks)
-            json_match = re.search(r'\{.*\}', content, re.DOTALL)
+            # Store response content for error handling
+            response_content = response.content if hasattr(response, 'content') else str(response)
+            
+            content = response_content.strip()
+            
+            # Remove markdown code blocks if present
+            content = re.sub(r'```json\s*', '', content)
+            content = re.sub(r'```\s*', '', content)
+            content = content.strip()
+            
+            # Extract JSON from response (handle markdown code blocks and extra text)
+            # Try to find JSON object
+            json_match = re.search(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', content, re.DOTALL)
             if json_match:
                 content = json_match.group(0)
+            else:
+                # Fallback: try to find anything between first { and last }
+                start = content.find('{')
+                end = content.rfind('}')
+                if start != -1 and end != -1 and end > start:
+                    content = content[start:end+1]
             
-            result = json.loads(content)
+            # Try to parse JSON
+            try:
+                result = json.loads(content)
+            except json.JSONDecodeError as json_err:
+                # If JSON parsing fails, try to fix common issues
+                # Remove trailing commas
+                content = re.sub(r',\s*}', '}', content)
+                content = re.sub(r',\s*]', ']', content)
+                # Try again
+                try:
+                    result = json.loads(content)
+                except json.JSONDecodeError:
+                    # Last resort: return a default structure
+                    raise ValueError(f"Failed to parse JSON response. Content: {content[:200]}... Error: {str(json_err)}")
             return {
                 "success": True,
                 "intent": result.get("intent", ""),
@@ -100,10 +128,25 @@ Respond in JSON format with:
                 "confidence": result.get("confidence", 0.5)
             }
         
-        except Exception as e:
+        except json.JSONDecodeError as json_err:
+            # Better error message for JSON parsing issues
+            error_content = response_content[:500] if 'response_content' in locals() else 'N/A'
             return {
                 "success": False,
-                "error": str(e),
+                "error": f"Failed to parse JSON response from AI: {str(json_err)}. Response preview: {error_content}",
+                "intent": "unknown",
+                "query_type": "SELECT",
+                "entities": {},
+                "confidence": 0.0
+            }
+        except Exception as e:
+            error_msg = str(e)
+            # Include response content in error if available
+            if 'response_content' in locals():
+                error_msg += f" | Response preview: {response_content[:300]}"
+            return {
+                "success": False,
+                "error": f"Error in NLP processing: {error_msg}",
                 "intent": "unknown",
                 "query_type": "SELECT",
                 "entities": {},

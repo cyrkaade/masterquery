@@ -87,8 +87,10 @@ def display_response(response_data: Dict[str, Any]):
     
     elif response_type == "table":
         st.success("✅ Query executed successfully")
-        df = response.get("content")
-        if df is not None:
+        content = response.get("content")
+        if content is not None:
+            # Content is now a list of dicts, convert to DataFrame for display
+            df = pd.DataFrame(content)
             st.dataframe(df, use_container_width=True)
             st.caption(f"📊 {response.get('row_count', 0)} rows returned")
         else:
@@ -176,16 +178,17 @@ with st.sidebar:
     st.subheader("💡 Example Queries")
     examples = [
         "Show me all transactions",
-        "Count the number of users",
-        "What is the total revenue?",
+        "Count the number of transactions",
+        "What is the total transaction amount?",
         "Show transactions from last month",
-        "List all customers",
+        "List transactions by merchant category",
         "What is the average transaction amount?",
     ]
     
     for example in examples:
         if st.button(example, key=f"example_{example}", use_container_width=True):
             st.session_state.example_query = example
+            st.rerun()  # Rerun to process the example query
 
 # Main content
 st.title("💳 Mastercard Query Chatbot")
@@ -197,13 +200,12 @@ if not check_api_health():
     st.info("Start the backend with: `uvicorn backend.main:app --reload`")
 
 # Chat interface
-if "example_query" in st.session_state:
-    query = st.session_state.example_query
-    del st.session_state.example_query
-else:
-    query = ""
+user_query = st.chat_input("Enter your query here...")
 
-user_query = st.chat_input("Enter your query here...", value=query)
+# Handle example query selection (after chat_input to avoid value parameter issue)
+if "example_query" in st.session_state:
+    user_query = st.session_state.example_query
+    del st.session_state.example_query
 
 # Display chat history
 for message in st.session_state.messages:

@@ -3,7 +3,7 @@ from typing import Dict, Any, Optional
 import os
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
-from langchain.prompts import ChatPromptTemplate
+from langchain_core.prompts import ChatPromptTemplate
 from backend.nlp_engine import nlp_engine
 
 load_dotenv()
@@ -27,6 +27,58 @@ class QueryTranslator:
     def set_schema_info(self, schema_info: Dict):
         """Set database schema information for context."""
         self.schema_info = schema_info
+    
+    def _convert_to_duckdb_syntax(self, sql_query: str) -> str:
+        """Convert common SQL patterns to DuckDB-compatible syntax."""
+        import re
+        
+        # Convert DATE_ADD to DuckDB interval syntax
+        # DATE_ADD(date, INTERVAL -1 MONTH) -> date - INTERVAL '1' MONTH (subtract for negative)
+        # DATE_ADD(date, INTERVAL 1 MONTH) -> date + INTERVAL '1' MONTH (add for positive)
+        def replace_date_add(match):
+            date_expr = match.group(1)
+            interval_value = int(match.group(2))  # Convert to int to handle sign
+            interval_unit = match.group(3)
+            if interval_value < 0:
+                # Negative interval means subtract
+                return f"{date_expr} - INTERVAL '{abs(interval_value)}' {interval_unit}"
+            else:
+                # Positive interval means add
+                return f"{date_expr} + INTERVAL '{interval_value}' {interval_unit}"
+        
+        sql_query = re.sub(
+            r"DATE_ADD\s*\(\s*([^,]+)\s*,\s*INTERVAL\s+(-?\d+)\s+(\w+)\s*\)",
+            replace_date_add,
+            sql_query,
+            flags=re.IGNORECASE
+        )
+        
+        # Convert DATE_SUB to DuckDB interval syntax
+        # DATE_SUB(date, INTERVAL 1 MONTH) -> date - INTERVAL '1' MONTH
+        sql_query = re.sub(
+            r"DATE_SUB\s*\(\s*([^,]+)\s*,\s*INTERVAL\s+(-?\d+)\s+(\w+)\s*\)",
+            r"\1 - INTERVAL '\2' \3",
+            sql_query,
+            flags=re.IGNORECASE
+        )
+        
+        # Fix INTERVAL without quotes: INTERVAL -1 MONTH -> INTERVAL '-1' MONTH
+        sql_query = re.sub(
+            r"INTERVAL\s+(-?\d+)\s+(\w+)",
+            r"INTERVAL '\1' \2",
+            sql_query,
+            flags=re.IGNORECASE
+        )
+        
+        # Convert >= DATE_ADD patterns
+        sql_query = re.sub(
+            r">=\s*DATE_ADD\s*\(\s*CURRENT_DATE\s*,\s*INTERVAL\s+(-?\d+)\s+(\w+)\s*\)",
+            r">= CURRENT_DATE + INTERVAL '\1' \2",
+            sql_query,
+            flags=re.IGNORECASE
+        )
+        
+        return sql_query
     
     def translate_to_sql(
         self,
@@ -126,6 +178,9 @@ Generate a SQL query:""")
             sql_query = re.sub(r'```\s*', '', sql_query)
             sql_query = sql_query.strip()
             
+            # Convert to DuckDB-compatible syntax
+            sql_query = self._convert_to_duckdb_syntax(sql_query)
+            
             # Remove trailing semicolon if present (we'll add it if needed)
             if sql_query.endswith(';'):
                 sql_query = sql_query[:-1].strip()
@@ -176,9 +231,15 @@ Generate a SQL query:""")
 Rules:
 1. Only generate SELECT queries
 2. Fix the error mentioned in the error message
-3. Use proper SQL syntax compatible with DuckDB
+3. Use DuckDB-specific SQL syntax (NOT MySQL or PostgreSQL)
 4. The main table is called "transactions"
 5. Return ONLY the SQL query, no explanations
+
+DuckDB Date Functions (use these):
+- Date arithmetic: CURRENT_DATE - INTERVAL '1' MONTH (use quotes around interval value)
+- Date comparison: transaction_timestamp >= CURRENT_DATE - INTERVAL '1' MONTH
+- Last month: transaction_timestamp >= CURRENT_DATE - INTERVAL '1' MONTH AND transaction_timestamp < CURRENT_DATE
+- DO NOT use: DATE_ADD(), DATE_SUB(), or INTERVAL without quotes
 
 Available columns in transactions table:
 - transaction_id, transaction_timestamp, card_id, expiry_date, issuer_bank_name
@@ -208,6 +269,9 @@ Generate a corrected SQL query:""")
             sql_query = re.sub(r'```sql\s*', '', sql_query)
             sql_query = re.sub(r'```\s*', '', sql_query)
             sql_query = sql_query.strip()
+            
+            # Convert to DuckDB-compatible syntax
+            sql_query = self._convert_to_duckdb_syntax(sql_query)
             
             if sql_query.endswith(';'):
                 sql_query = sql_query[:-1].strip()
